@@ -73,7 +73,26 @@
     $("goalBar").style.width=pct+"%";
     $("remainingOz").textContent=fmt(Math.max(0,goal-oz),4)+" ozt to go";
     $("goalInput").value=goal;
-    renderBreakdown();renderRecent();renderInventory();renderActivity();renderAnalytics();renderTools();renderSales();renderHistory();
+    renderBreakdown();renderRecent();renderInventory();renderActivity();renderAnalytics();renderAnalytics29();renderOverview29();renderMilestones29();renderTools();renderSales();renderHistory();
+  }
+  function renderMilestones29(){
+    const oz=totalOz(), ready=!session||cloudReady;
+    if(!ready){$("milestones29").textContent="Loading collection…";return;}
+    const targets=[...new Set([10,25,50,100,250,500,1000,...(Number.isFinite(goal)&&goal>0?[goal]:[])])].sort((a,b)=>a-b);
+    $("milestones29").innerHTML=targets.map(t=>{const pct=Math.min(100,Math.max(0,oz/t*100)),left=Math.max(0,t-oz);return `<div class="milestone29"><strong>${fmt(t,Number.isInteger(t)?0:3)} ozt${t===goal?" · Your goal":""}</strong><small>${left===0?"Reached":fmt(left,4)+" ozt remaining"}</small><div class="progress-track" role="progressbar" aria-label="${t} ounce milestone" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct.toFixed(2)}"><div class="progress-fill" style="width:${pct}%"></div></div><small>${left===0?"100% complete":spot===null?fmt(pct,1)+"% complete":money(left*spot)+" remaining at spot"}</small></div>`;}).join("");
+  }
+  function renderOverview29(){
+    const known=items.filter(x=>Number(x.cost)>0), cost=known.reduce((a,x)=>a+Number(x.cost),0), weight=known.reduce((a,x)=>a+Number(x.qty)*Number(x.oz),0);
+    const gain=spot!==null&&cost>0?weight*spot-cost:null;
+    const sold=sales.reduce((a,s)=>a+Number(s.oz||0),0), ready=!session||cloudReady;
+    $("overviewCost").textContent=ready&&known.length?money(cost):"—";
+    $("overviewGain").textContent=ready&&gain!==null?(gain>0?"+":"")+money(gain):"—";
+    $("overviewROI").textContent=ready&&gain!==null?(gain>0?"+":"")+fmt(gain/cost*100,2)+"%":"—";
+    for(const id of ["overviewGain","overviewROI"]) $(id).className=ready&&gain!==null?(gain>0?"positive":gain<0?"negative":""):"";
+    $("overviewPurchased").textContent=ready?fmt(totalOz()+sold,4)+" ozt":"—";
+    $("overviewSold").textContent=ready?fmt(sold,4)+" ozt":"—";
+    $("overviewGoalCost").textContent=ready&&spot!==null?money(Math.max(0,goal-totalOz())*spot):"—";
+    $("overviewAllocation").innerHTML=$("allocationChart").innerHTML;
   }
   function renderAnalytics(){
     const known=items.filter(x=>Number(x.cost)>0), cost=known.reduce((s,x)=>s+Number(x.cost),0), weight=known.reduce((s,x)=>s+Number(x.qty)*Number(x.oz),0), total=totalOz();
@@ -95,6 +114,21 @@
     const max=Math.max(running,0.001), first=Date.parse(points[0].date), last=Date.parse(points.at(-1).date), px=p=>last===first?280:55+(Date.parse(p.date)-first)/(last-first)*475, py=p=>190-p.oz/max*155;
     $("growthChart").innerHTML=`<svg class="growth-svg" viewBox="0 0 560 235" role="img" aria-label="Cumulative dated current silver holdings"><g fill="none" stroke="#dfe6e1">${[0,.25,.5,.75,1].map(v=>`<path d="M55 ${190-v*155}H530"/>`).join("")}</g><g fill="currentColor" font-size="11">${[0,.25,.5,.75,1].map(v=>`<text x="48" y="${194-v*155}" text-anchor="end">${fmt(max*v,1)}</text>`).join("")}<text x="55" y="216">${safe(points[0].date)}</text>${last!==first?`<text x="530" y="216" text-anchor="end">${safe(points.at(-1).date)}</text>`:""}</g><polyline fill="none" stroke="#35685b" stroke-width="3" points="${points.map(p=>px(p)+","+py(p)).join(" ")}"/>${points.map(p=>`<circle cx="${px(p)}" cy="${py(p)}" r="4" fill="#35685b"><title>${safe(p.date)}: ${fmt(p.oz,4)} ozt</title></circle>`).join("")}</svg>`;
   }
+  function renderAnalytics29(){
+    const ready=!session||cloudReady;
+    const eligible=ready?items.filter(x=>Number(x.cost)>0&&Number(x.purchaseSpot)>0&&Number(x.qty)*Number(x.oz)>0):[];
+    const oz=eligible.reduce((a,x)=>a+Number(x.qty)*Number(x.oz),0), premium=eligible.reduce((a,x)=>a+Number(x.cost)-Number(x.purchaseSpot)*Number(x.qty)*Number(x.oz),0);
+    const card=(label,value)=>`<article class="stat-card"><span>${label}</span><strong>${value}</strong></article>`;
+    $("premiumStats").innerHTML=card("RECORDED PREMIUM",oz?money(premium):"—")+card("AVERAGE PREMIUM / OZT",oz?money(premium/oz):"—")+card("COVERED SILVER",ready?fmt(oz,4)+" ozt":"—");
+    $("premiumCoverage").textContent=ready?"Current holdings only: "+fmt(oz,4)+" of "+fmt(totalOz(),4)+" ozt have both positive recorded cost and purchase spot. Includes any taxes or fees entered in purchase cost.":"Cloud records loading or unavailable.";
+    const months=Number($("analyticsMonths").value), now=new Date(), rows=[];
+    for(let i=months-1;i>=0;i--){const d=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-i,1));rows.push({month:d.toISOString().slice(0,7),bought:0,sold:0});}
+    const byMonth=new Map(rows.map(r=>[r.month,r]));
+    if(ready){for(const x of items){const r=byMonth.get(String(x.date||"").slice(0,7));if(r)r.bought+=Number(x.qty)*Number(x.oz);}for(const x of sales){const r=byMonth.get(String(x.date||"").slice(0,7));if(r)r.sold+=Number(x.oz);}}
+    const max=Math.max(0.001,...rows.flatMap(r=>[r.bought,r.sold]));
+    $("monthlyActivity").innerHTML=ready?`<div class="monthly-legend"><span>● Remaining purchases</span><span>● Recorded sales</span></div><div class="monthly-table">${rows.slice().reverse().map(r=>`<div class="monthly-row"><strong>${r.month}</strong><div class="monthly-bars"><div><i style="width:${r.bought/max*100}%"></i><span>${fmt(r.bought,4)} ozt</span></div><div><i style="width:${r.sold/max*100}%"></i><span>${fmt(r.sold,4)} ozt</span></div></div><small>Difference ${fmt(r.bought-r.sold,4)} ozt</small></div>`).join("")}</div>`:"Cloud records loading or unavailable.";
+  }
+  $("analyticsMonths").onchange=renderAnalytics29;
   function renderBreakdown(){
     const cats=["Rounds","Bars","Constitutional","Foreign coins","Collectibles","Other"];
     const totals=cats.map(c=>({name:c,oz:items.filter(x=>x.category===c).reduce((s,x)=>s+x.qty*x.oz,0)}));
@@ -115,13 +149,26 @@
     $("inventoryRows").innerHTML=list.map(x=>`<tr><td><input type="checkbox" data-select="${safe(x.id)}" aria-label="Select ${safe(x.name)}" ${selected.has(x.id)?"checked":""}></td><td><strong>${safe(x.name)}</strong><small>${safe(x.dealer||"")}</small></td><td>${safe(x.category)}</td><td>${fmt(x.qty,3)}</td><td><strong>${fmt(x.qty*x.oz,4)} ozt</strong></td><td>${x.cost?money(x.cost):"—"}</td><td>${spot===null?"—":money(x.qty*x.oz*spot)}</td><td>${x.purchaseSpot>0&&x.cost>0&&x.qty*x.oz>0?money(x.cost/(x.qty*x.oz)-x.purchaseSpot):"—"}</td><td class="row-actions"><button data-edit="${safe(x.id)}">Edit</button> · <button data-duplicate="${safe(x.id)}">Duplicate</button> · <button data-delete="${safe(x.id)}">Delete</button></td></tr>`).join("")||'<tr><td colspan="9" class="empty-cell">No matching silver found.</td></tr>';
     $("selectionCount").textContent=selected.size+" selected";$("selectVisible").checked=!!list.length&&selected.size===list.length;$("mobileSelectVisible").checked=$("selectVisible").checked;$("bulkEdit").disabled=!selected.size||busy||(!!session&&!cloudReady);
     const totals=xs=>{const w=xs.reduce((a,x)=>a+x.qty*x.oz,0),cost=xs.reduce((a,x)=>a+x.cost,0);return `${fmt(xs.reduce((a,x)=>a+x.qty,0),3)} items · ${fmt(w,4)} ozt · ${money(cost)} recorded cost · ${spot===null?"—":money(w*spot)} spot value`;};
-    $("categorySummary").innerHTML=categories.map((cat,i)=>{const xs=items.filter(x=>x.category===cat),w=xs.reduce((a,x)=>a+x.qty*x.oz,0),g=Number(categoryGoals[cat])||0;return `<div class="summary-row"><strong>${cat}</strong><p>${totals(xs)}</p><button class="text-button" data-category-goal="${i}">${g?fmt(w,2)+" / "+fmt(g,2)+" ozt — edit goal":"Set goal"}</button>${g?`<div class="progress-track"><div class="progress-fill" style="width:${Math.min(100,w/g*100)}%"></div></div>`:""}</div>`;}).join("");
+    const expanded=new Set([...$("categorySummary").querySelectorAll("details[open]")].map(d=>d.dataset.cat));
+    $("categorySummary").innerHTML=categories.map((cat,i)=>{const xs=items.filter(x=>x.category===cat),w=xs.reduce((a,x)=>a+x.qty*x.oz,0),g=Number(categoryGoals[cat])||0;return `<div class="summary-row"><strong>${cat}</strong><p>${totals(xs)}</p><button class="text-button" data-category-goal="${i}">${g?fmt(w,2)+" / "+fmt(g,2)+" ozt — edit goal":"Set goal"}</button>${g?`<div class="progress-track"><div class="progress-fill" style="width:${Math.min(100,w/g*100)}%"></div></div>`:""}<details class="category-detail29" data-cat="${i}" ${expanded.has(String(i))?"open":""}><summary>${xs.length} inventory ${xs.length===1?"line":"lines"}</summary>${xs.map(x=>`<div class="category-lot29"><span>${safe(x.name)}<small>${safe(x.dealer||"")}</small></span><strong>${fmt(Number(x.qty)*Number(x.oz),4)} ozt</strong></div>`).join("")||'<p class="muted">No holdings in this category.</p>'}</details></div>`;}).join("");
     const dealers=new Map();for(const x of items){const key=(x.dealer||"").trim()||"Not recorded";if(!dealers.has(key))dealers.set(key,[]);dealers.get(key).push(x);}$("dealerSummary").innerHTML=[...dealers].map(([name,xs])=>`<div class="summary-row"><strong>${safe(name)}</strong><p>${totals(xs)}</p></div>`).join("")||"No holdings recorded.";
   }
-  function renderActivity(){
-    const list=[...items].filter(x=>x.cost||x.date||x.dealer).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
-    $("activityList").innerHTML=list.map(x=>`<div class="activity-card"><div><strong>${safe(x.name)}</strong><small>${dateLabel(x.date)} · ${safe(x.dealer||"Purchase details not recorded")} · ${fmt(x.qty*x.oz,4)} ozt</small></div><b>${x.cost?money(x.cost):"Cost not recorded"}</b></div>`).join("")||'<div class="panel empty-state">No purchases recorded yet. Add an item with its purchase cost and date to start your log.</div>';
+  function transactionRows(){
+    if(session&&!cloudReady)return [];
+    return [...items.map(x=>({type:"purchase",name:x.name,date:x.date||"",source:x.dealer||"",qty:Number(x.qty),oz:Number(x.qty)*Number(x.oz),amount:Number(x.cost)>0?Number(x.cost):null,fees:null,basis:null})),...sales.map(x=>({type:"sale",name:x.name,date:x.date||"",source:x.buyer||"",qty:Number(x.qty),oz:Number(x.oz),amount:Number(x.proceeds),fees:Number(x.fees),basis:x.basis}))].sort((a,b)=>b.date.localeCompare(a.date));
   }
+  function filteredTransactions(){const q=$("transactionSearch").value.trim().toLowerCase(),type=$("transactionFilter").value;return transactionRows().filter(x=>(type==="all"||x.type===type)&&[x.name,x.source,x.date].some(v=>String(v||"").toLowerCase().includes(q)));}
+  function renderActivity(){
+    const ready=!session||cloudReady, sold=sales.reduce((a,x)=>a+Number(x.oz),0), known=sales.filter(x=>x.basis!==null), basis=known.reduce((a,x)=>a+Number(x.basis),0), gain=known.reduce((a,x)=>a+Number(x.proceeds)-Number(x.fees)-Number(x.basis),0);
+    const card=(label,value,note="")=>`<article class="stat-card"><span>${label}</span><strong>${ready?value:"—"}</strong><small>${note}</small></article>`;
+    $("transactionSummary").innerHTML=card("RECORDED ACQUISITIONS",fmt(totalOz()+sold,4)+" ozt","Holdings plus recorded sales")+card("SILVER SOLD",fmt(sold,4)+" ozt")+card("NET HOLDINGS",fmt(totalOz(),4)+" ozt")+card("RECORDED ACQUISITION COST",money(totalCost()+basis),"Known costs only")+card("GROSS SALES PROCEEDS",money(sales.reduce((a,x)=>a+Number(x.proceeds),0)))+card("REALIZED PROFIT / LOSS",known.length?money(gain):"—","Known sale costs only")+card("REALIZED RETURN",basis>0?fmt(gain/basis*100,2)+"%":"—","Known sale costs only");
+    $("transactionNote").textContent=ready?"Purchase rows show remaining inventory lots, not original purchase quantities. Acquisition totals include recorded sold weight and known sold cost basis. Deleted or unrecorded purchases cannot be recovered; sale dates are not purchase dates.":"Cloud records loading or unavailable.";
+    $("activityList").innerHTML=filteredTransactions().map(x=>`<div class="activity-card transaction-row"><div><strong>${safe(x.name)}</strong><small>${x.type==="sale"?"Sale":"Purchase · remaining lot"} · ${safe(dateLabel(x.date))} · ${fmt(x.qty,4)} items</small><small>${safe(x.source||"Source not recorded")}${x.type==="sale"?" · Fees "+money(x.fees)+" · Cost "+(x.basis===null?"Unknown":money(x.basis)):""}</small></div><div class="transaction-amount"><b class="${x.type==="sale"?"transaction-sold":"positive"}">${x.type==="sale"?"−":"+"}${fmt(x.oz,4)} ozt</b><small>${x.amount===null?"Cost not recorded":money(x.amount)}</small></div></div>`).join("")||'<p class="muted">No matching records.</p>';
+    $("exportTransactions").disabled=!ready;
+  }
+  $("transactionSearch").addEventListener("input",renderActivity);
+  $("transactionFilter").addEventListener("change",renderActivity);
+  $("exportTransactions").onclick=()=>{if(session&&!cloudReady)return;const rows=[["Type","Name","Date","Source","Quantity","Fine silver ozt","Cost or gross proceeds USD","Fees USD","Sold cost basis USD"],...filteredTransactions().map(x=>[x.type==="purchase"?"Purchase - remaining lot":"Sale",x.name,x.date,x.source,x.qty,x.oz,x.amount,x.fees,x.basis])];const cell=v=>{let t=String(v??"");if(typeof v==="string"&&/^[\s]*[=+@-]|^[\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};downloadFile("silver-stack-transactions.csv",rows.map(r=>r.map(cell).join(",")).join("\n"),"text/csv");};
   function switchView(view){
     currentView=view;
     $("mobileMenu").classList.add("hidden");$("mobileMore").setAttribute("aria-expanded","false");
@@ -131,7 +178,7 @@
     document.querySelectorAll(".nav-item").forEach(el=>el.classList.toggle("active",el.dataset.view===view));
     $("mobileMore").classList.toggle("active",["activity","analytics","sales","settings"].includes(view));
     document.querySelectorAll(".nav-item").forEach(el=>{if(el.dataset.view===view)el.setAttribute("aria-current","page");else el.removeAttribute("aria-current");});
-    const titles={market:"Silver market",overview:"Overview",inventory:"My inventory",activity:"Purchase log",analytics:"Portfolio analytics",tools:"Stacking tools",sales:"Sales history",settings:"Settings & account",about:"About TrackMySilver",help:"Help & FAQ",feedback:"Feedback & bug reporting",privacy:"Privacy policy",history:"Update history"};
+    const titles={market:"Silver market",overview:"Overview",inventory:"My inventory",activity:"Transactions",analytics:"Portfolio analytics",tools:"Stacking tools",sales:"Sales history",settings:"Settings & account",about:"About TrackMySilver",help:"Help & FAQ",feedback:"Feedback & bug reporting",privacy:"Privacy policy",history:"Update history"};
     $("pageTitle").textContent=titles[view];$("eyebrow").textContent=view==="overview"?"YOUR COLLECTION":view.toUpperCase().replace("INVENTORY","COLLECTION");
     render();
   }
@@ -156,7 +203,7 @@
     $("itemQty").value=item?.qty??1;$("itemOz").value=item?.oz??1;
     $("itemCost").value=item?.cost??"";$("itemDate").value=item?.date||new Date().toISOString().slice(0,10);
     $("itemDealer").value=item?.dealer||"";$("itemNotes").value=item?.notes||"";
-    $("itemPurchaseSpot").value=duplicate?"":item?.purchaseSpot??"";if(duplicate){$("itemDate").value=new Date().toISOString().slice(0,10);$("itemCost").value="";}updateItemPreview();$("itemDialog").showModal();
+    $("itemPurchaseSpot").value=item?.purchaseSpot??"";if(duplicate){$("itemDate").value=new Date().toISOString().slice(0,10);}updateItemPreview();$("itemDialog").showModal();
   }
   $("itemForm").addEventListener("submit",async e=>{
     e.preventDefault();
@@ -187,10 +234,19 @@
     if(edit){const x=items.find(i=>i.id===edit);if(x)openItem(x);}
     if(del&&confirm("Remove this item from your inventory?")){if(session){await changeCloud(null,items.find(i=>i.id===del));return;}items=items.filter(i=>i.id!==del);saveLocal();render();toast("Item removed");}
   });
-  $("exportCsv").onclick=()=>{
-    const rows=[["Name","Category","Quantity","Fine silver per item (ozt)","Total fine silver (ozt)","Purchase cost USD","Purchase date","Dealer","Notes"],...items.map(x=>[x.name,x.category,x.qty,x.oz,x.qty*x.oz,x.cost,x.date,x.dealer,x.notes])];
-    const csv=rows.map(r=>r.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\n");
-    downloadFile("silver-stack-inventory.csv",csv,"text/csv");toast("CSV exported");
+  function exportInventory29(list,label){
+    if(!authResolved||busy||(session&&!cloudReady)){toast("Wait for synchronization, then retry.");return;}
+    const rows=[["Name","Category","Quantity","Fine silver per item (ozt)","Total fine silver (ozt)","Recorded purchase cost USD","Purchase date","Dealer","Notes","Purchase spot USD/ozt","Estimated spot value USD","Premium USD/ozt"],...list.map(x=>{const w=Number(x.qty)*Number(x.oz);return [x.name,x.category,x.qty,x.oz,w,Number(x.cost)>0?Number(x.cost):null,x.date,x.dealer,x.notes,Number(x.purchaseSpot)>0?Number(x.purchaseSpot):null,spot===null?null:w*spot,w>0&&x.cost>0&&x.purchaseSpot>0?x.cost/w-x.purchaseSpot:null];})];
+    const cell=v=>{let t=String(v??"");if(typeof v==="string"&&(/^[\s]*[=+@-]/.test(t)||/^[\t\r\n]/.test(t)))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};
+    downloadFile("silver-stack-"+label+"-"+new Date().toISOString().slice(0,10)+".csv","\uFEFF"+rows.map(r=>r.map(cell).join(",")).join("\r\n"),"text/csv;charset=utf-8");toast("CSV exported");
+  }
+  $("exportCsv").onclick=()=>exportInventory29(items,"inventory");
+  $("exportVisible29").onclick=()=>exportInventory29(visibleItems(),"filtered-inventory");
+  $("printSummary29").onclick=()=>{
+    if(!authResolved||busy||(session&&!cloudReady)){toast("Wait for synchronization, then retry.");return;}
+    const oz=totalOz(), cost=totalCost();
+    $("printReport29").innerHTML=`<h1>TrackMySilver — Collection summary</h1><p>${safe(new Date().toLocaleDateString())} · All current holdings</p><p>Fine silver: ${fmt(oz,4)} ozt</p><p>Recorded cost: ${money(cost)}</p><p>Estimated spot value: ${spot===null?"Unavailable":money(oz*spot)}</p><p>Inventory lines: ${items.length}</p><p>Goal: ${fmt(goal,2)} ozt</p><h2>Category breakdown</h2>${categories.map(cat=>`<p>${safe(cat)}: ${fmt(items.filter(x=>x.category===cat).reduce((s,x)=>s+Number(x.qty)*Number(x.oz),0),4)} ozt</p>`).join("")}<p>Costs may be incomplete. Spot estimates exclude premiums and collectible value.</p>`;
+    document.body.classList.add("print-summary29");try{window.print();}finally{document.body.classList.remove("print-summary29");$("printReport29").replaceChildren();}
   };
   $("downloadBackup").onclick=async()=>{try{const b=await currentBackup();exportBackup(b);toast("Backup downloaded");}catch(e){toast(e.message);}};
   $("clearLocal").onclick=()=>{if(confirm("This clears the inventory saved in this browser. It does not delete any cloud account data. Continue?")){if(session){toast("Sign out first.");return;}items=[];sales=[];portfolioHistory=[];localStorage.removeItem(guestHistoryKey);saveLocal();render();toast("Local inventory cleared");}};
@@ -421,7 +477,7 @@
   function addObservation(rows,row){return [...rows.filter(x=>x.day!==row.day),row].sort((a,b)=>a.day.localeCompare(b.day));}
   function chartHistory(id,rows,key,format){const el=$(id);if(!rows.length){el.textContent="No observations in this period yet.";return;}const vals=rows.map(x=>x[key]),lo=Math.min(...vals),hi=Math.max(...vals),span=hi-lo||1, first=Date.parse(rows[0].day),last=Date.parse(rows.at(-1).day);const pts=rows.map((x,i)=>[last===first?300:45+510*(Date.parse(x.day)-first)/(last-first),145-110*(vals[i]-lo)/span]);el.innerHTML=`<svg class="growth-svg history-chart" viewBox="0 0 600 180" role="img" aria-label="${safe(format(vals[0]))} to ${safe(format(vals.at(-1)))}"><path d="M45 20V145H555" fill="none" stroke="currentColor" opacity=".3"/><polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="#77988a" stroke-width="2"/>${pts.map((p,i)=>`<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="#77988a"><title>${rows[i].day}: ${safe(format(vals[i]))}</title></circle>`).join('')}<text x="45" y="165" font-size="11" fill="currentColor">${rows[0].day}</text><text x="555" y="165" text-anchor="end" font-size="11" fill="currentColor">${rows.at(-1).day}</text></svg>`;}
   function historyStats(id,rows,key,format){const v=rows.map(x=>x[key]);$(id).textContent=v.length?`Latest ${format(v.at(-1))} · Low ${format(Math.min(...v))} · High ${format(Math.max(...v))} · Change ${v.length>1?format(v.at(-1)-v[0])+(v[0]>0?" ("+fmt((v.at(-1)-v[0])/v[0]*100,2)+"%)":""):"Not enough data"}`:"No recorded data";}
-  function renderHistory(){const n=Number($("historyRange").value), cutoff=new Date(Date.now()-(n-1)*86400000).toISOString().slice(0,10), filter=a=>a.filter(x=>!n||x.day>=cutoff);const m=filter(marketHistory),p=filter(portfolioHistory);$("marketStatus").textContent="Source: Gold API live quotes observed on this device. No pre-launch historical feed. Dates use UTC.";$("snapshotStatus").textContent=historyMessage||(session?"Account snapshots synchronize when signed in.":"Guest snapshots are stored on this device.");historyStats("marketStats",m,"price",money);chartHistory("marketChart",m,"price",money);historyStats("portfolioStats",p,"value",money);chartHistory("portfolioChart",p,"value",money);chartHistory("weightChart",p,"oz",v=>fmt(v,4)+" ozt");}
+  function renderHistory(){const n=Number($("historyRange").value), cutoff=new Date(Date.now()-(n-1)*86400000).toISOString().slice(0,10), filter=a=>a.filter(x=>!n||x.day>=cutoff);const m=filter(marketHistory),p=filter(portfolioHistory);$("marketStatus").textContent="Source: Gold API live quotes observed on this device. No pre-launch historical feed. Dates use UTC.";$("snapshotStatus").textContent=historyMessage||(session?"Account snapshots synchronize when signed in.":"Guest snapshots are stored on this device.");historyStats("marketStats",m,"price",money);chartHistory("marketChart",m,"price",money);historyStats("portfolioStats",p,"value",money);chartHistory("portfolioChart",p,"value",money);chartHistory("weightChart",p,"oz",v=>fmt(v,4)+" ozt");chartHistory("analyticsValueHistory",portfolioHistory,"value",money);chartHistory("analyticsWeightHistory",portfolioHistory,"oz",v=>fmt(v,4)+" ozt");}
   async function recordHistory(){if(!freshQuote||!spot||!authResolved||busy||historyBusy||(session&&!cloudReady))return;const day=new Date().toISOString().slice(0,10),row={day,price:spot,oz:totalOz(),value:totalOz()*spot};if(!Number.isFinite(row.value)||row.oz<0)return;const uid=session?.user.id||null;if(!uid){portfolioHistory=addObservation(portfolioHistory,row);historyMessage=saveGuestSnapshot()?"Guest snapshots saved on this device.":"Unable to save guest history.";renderHistory();return;}if(historyOwner!==uid)return;const previous=portfolioHistory.find(x=>x.day===day);if(previous&&previous.oz===row.oz&&previous.price===row.price)return;historyBusy=true;try{const {error}=await supabase.from("silver_stack_snapshots").upsert({user_id:uid,day,price:row.price,oz:row.oz},{onConflict:"user_id,day"});if(session?.user.id!==uid)return;if(error)throw error;portfolioHistory=addObservation(portfolioHistory,row);historyMessage="Account snapshot saved.";}catch(e){if(session?.user.id===uid)historyMessage="Snapshot unavailable; check database setup or connection.";}finally{historyBusy=false;renderHistory();}}
   async function loadHistory(uid){historyOwner=null;portfolioHistory=[];historyMessage="Loading account history…";renderHistory();try{let rows=[],offset=0;while(true){const {data,error}=await supabase.from("silver_stack_snapshots").select("day,price,oz").eq("user_id",uid).order("day").range(offset,offset+499);if(session?.user.id!==uid)return;if(error)throw error;rows.push(...data);if(data.length<500)break;offset+=500;}portfolioHistory=rows.map(x=>({day:x.day,price:Number(x.price),oz:Number(x.oz),value:Number(x.price)*Number(x.oz)}));historyOwner=uid;historyMessage="Account history synchronized.";renderHistory();recordHistory();}catch(e){if(session?.user.id===uid){historyMessage="Account history unavailable; check database setup.";renderHistory();}}}
   $("historyRange").onchange=renderHistory;

@@ -1,5 +1,5 @@
-const CACHE = 'silver-stack-v280';
-const CORE = ['./index.html','./styles.css?v=280','./app.js?v=280','./config.js','./manifest.webmanifest','./icon.svg'];
+const CACHE = 'silver-stack-v2908';
+const CORE = ['./index.html','./styles.css?v=2908','./app.js?v=2908','./config.js','./manifest.webmanifest','./icon.svg'];
 self.addEventListener('install', event => event.waitUntil((async()=>{
   const cache = await caches.open(CACHE);
   await cache.addAll(CORE.map(url=>new Request(url,{cache:'reload'})));
