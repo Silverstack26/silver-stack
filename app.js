@@ -7,6 +7,10 @@
   let sales = Array.isArray(stored)?[]:(stored.sales||[]);
   let goal = Number(stored.goal ?? localStorage.getItem("silver-stack-goal") ?? 100);
   let categoryGoals = Array.isArray(stored)?{}:(stored.categoryGoals||{});
+  const defaultMilestones=[10,25,50,100,250,500,1000];
+  const validMilestones=a=>Array.isArray(a)&&a.length<=30&&a.every(n=>typeof n==="number"&&Number.isFinite(n)&&n>=0.0001&&n<=100000000&&Math.round(n*10000)/10000===n);
+  const normalizeMilestones=a=>[...new Set(validMilestones(a)?a:defaultMilestones)].sort((a,b)=>a-b);
+  let milestones=normalizeMilestones(stored.milestones), milestoneCloudReady=false;
   const selected = new Set(), categories=["Rounds","Bars","Constitutional","Foreign coins","Collectibles","Other"];
   let spot = null, spotUpdated = null, supabase = null, session = null, currentView = "overview";
   const fmt = (n, digits=2) => Number(n || 0).toLocaleString(undefined,{minimumFractionDigits:digits,maximumFractionDigits:digits});
@@ -39,7 +43,7 @@
   const totalOz = () => items.reduce((s,x)=>s+(Number(x.qty)||0)*(Number(x.oz)||0),0);
   const totalCost = () => items.reduce((s,x)=>s+(Number(x.cost)||0),0);
   const safe = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-  function saveLocal(){if(session)return;localStorage.setItem(STORAGE_KEY,JSON.stringify({items,sales,categoryGoals,goal,portfolioHistory}));}
+  function saveLocal(){if(session)return;localStorage.setItem(STORAGE_KEY,JSON.stringify({items,sales,categoryGoals,goal,portfolioHistory,milestones}));}
   function toast(msg){const t=$("toast");t.textContent=msg;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2600);}
   function dateLabel(d){if(!d)return "Date not recorded";return new Date(d+"T12:00:00").toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"});}
   async function loadSpot(){
@@ -49,7 +53,7 @@
       const d=await r.json();
       const p=Number(d.price ?? d.ask ?? d.rate);
       if(!Number.isFinite(p)||p<=0)throw new Error("Invalid spot quote");
-      spot=p;freshQuote=true;marketHistory=addObservation(marketHistory,{day:new Date().toISOString().slice(0,10),price:p});saveHistory(historyKey,marketHistory);spotUpdated=d.updatedAt||d.updated_at||d.timestamp||new Date().toISOString();
+      spot=p;freshQuote=true;marketHistory=addObservation(marketHistory,{day:localDay(),price:p});saveHistory(historyKey,marketHistory);spotUpdated=d.updatedAt||d.updated_at||d.timestamp||new Date().toISOString();
       render();
       $("spotUpdated").textContent="Updated "+new Date(spotUpdated).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
     }catch(e){
@@ -77,8 +81,9 @@
   }
   function renderMilestones29(){
     const oz=totalOz(), ready=!session||cloudReady;
+    $("editMilestones").disabled=!authResolved||busy||!ready||(!!session&&!milestoneCloudReady);
     if(!ready){$("milestones29").textContent="Loading collection…";return;}
-    const targets=[...new Set([10,25,50,100,250,500,1000,...(Number.isFinite(goal)&&goal>0?[goal]:[])])].sort((a,b)=>a-b);
+    const targets=[...new Set([...milestones,...(Number.isFinite(goal)&&goal>0?[goal]:[])])].sort((a,b)=>a-b);
     $("milestones29").innerHTML=targets.map(t=>{const pct=Math.min(100,Math.max(0,oz/t*100)),left=Math.max(0,t-oz);return `<div class="milestone29"><strong>${fmt(t,Number.isInteger(t)?0:3)} ozt${t===goal?" · Your goal":""}</strong><small>${left===0?"Reached":fmt(left,4)+" ozt remaining"}</small><div class="progress-track" role="progressbar" aria-label="${t} ounce milestone" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct.toFixed(2)}"><div class="progress-fill" style="width:${pct}%"></div></div><small>${left===0?"100% complete":spot===null?fmt(pct,1)+"% complete":money(left*spot)+" remaining at spot"}</small></div>`;}).join("");
   }
   function renderOverview29(){
@@ -220,6 +225,18 @@
   $("itemOz").addEventListener("input",updateItemPreview);
   $("closeDialog").onclick=$("cancelDialog").onclick=()=>$("itemDialog").close();
   $("quickAdd").onclick=()=>openItem();
+  let milestoneDraft=[], milestoneOwner=null;
+  function drawMilestoneEditor(){
+    $("milestoneRows").innerHTML=milestoneDraft.map((n,i)=>`<div class="milestone-edit-row"><label>Target ${i+1} (ozt)<input type="number" min="0.0001" max="100000000" step="0.0001" required value="${safe(n)}" data-mile-input="${i}"></label><button type="button" class="text-button" data-mile-remove="${i}" aria-label="Remove target ${i+1}">Remove</button></div>`).join("");
+    $("addMilestone").disabled=milestoneDraft.length>=30;
+  }
+  $("editMilestones").onclick=()=>{if(!authResolved||busy||(session&&(!cloudReady||!milestoneCloudReady)))return;milestoneOwner=session?.user.id||null;milestoneDraft=[...milestones];drawMilestoneEditor();$("milestoneDialog").showModal();};
+  $("milestoneRows").oninput=e=>{if(e.target.dataset.mileInput!==undefined)milestoneDraft[Number(e.target.dataset.mileInput)]=e.target.value;};
+  $("milestoneRows").onclick=e=>{if(e.target.dataset.mileRemove!==undefined){milestoneDraft.splice(Number(e.target.dataset.mileRemove),1);drawMilestoneEditor();}};
+  $("addMilestone").onclick=()=>{if(milestoneDraft.length<30){milestoneDraft.push("");drawMilestoneEditor();$("milestoneRows").querySelector("div:last-child input")?.focus();}};
+  $("resetMilestones").onclick=()=>{milestoneDraft=[...defaultMilestones];drawMilestoneEditor();};
+  $("cancelMilestones").onclick=()=>$("milestoneDialog").close();
+  $("milestoneForm").onsubmit=async e=>{e.preventDefault();if(busy||!authResolved||(session?.user.id||null)!==milestoneOwner)return;const next=milestoneDraft.map(Number);if(!validMilestones(next)){toast("Enter valid positive milestone targets.");return;}const clean=normalizeMilestones(next),u=milestoneOwner;busy=true;$("saveMilestones").disabled=true;try{if(u){if(!cloudReady||!milestoneCloudReady)throw Error("Cloud milestone settings unavailable.");const {error}=await supabase.from("silver_stack_settings").upsert({user_id:u,milestones:clean},{onConflict:"user_id"});if(error)throw Error(error.message);}if((session?.user.id||null)!==u)return;const old=milestones;milestones=clean;try{saveLocal();}catch(err){milestones=old;throw err;}$("milestoneDialog").close();toast("Milestones saved");}catch(err){toast(err.message);}finally{busy=false;$("saveMilestones").disabled=false;render();}};
   $("editGoal").onclick=()=>switchView("settings");
   $("saveGoal").onclick=()=>{const v=Number($("goalInput").value);if(v>0){goal=v;saveLocal();render();syncSettings();toast("Stacking goal updated");}};
   $("inventorySearch").addEventListener("input",renderInventory);$("categoryFilter").addEventListener("change",renderInventory);
@@ -271,6 +288,9 @@
     const loadedItems=(data||[]).map(x=>({id:x.id,name:x.name,category:x.category,qty:Number(x.quantity),oz:Number(x.fine_oz_each),cost:Number(x.cost_total||0),date:x.purchase_date||"",dealer:x.dealer||"",notes:x.notes||"",purchaseSpot:x.purchase_spot===null?null:Number(x.purchase_spot)||null,createdAt:x.created_at}));
     const {data:s}=await supabase.from("silver_stack_settings").select("goal_oz,category_goals").eq("user_id",userId).maybeSingle();
     if(session?.user.id!==userId)return;
+    const {data:ms,error:msError}=await supabase.from("silver_stack_settings").select("milestones").eq("user_id",userId).maybeSingle();
+    if(session?.user.id!==userId)return;
+    milestoneCloudReady=!msError;milestones=normalizeMilestones(ms?.milestones);
     const {data:history,error:saleError}=await supabase.from("silver_stack_sales").select("*").eq("user_id",userId).order("created_at",{ascending:true});
     if(session?.user.id!==userId)return;
     if(saleError){toast("Cloud sales unavailable: "+saleError.message);return;}
@@ -346,7 +366,7 @@
   }
   function resetCollection(){
     if($("backupDialog").open)$("backupDialog").close();
-    cloudReady=false;items=[];sales=[];goal=100;categoryGoals={};selected.clear();if($("bulkDialog").open)$("bulkDialog").close();
+    cloudReady=false;items=[];sales=[];goal=100;categoryGoals={};milestones=normalizeMilestones(null);milestoneCloudReady=false;if($("milestoneDialog").open)$("milestoneDialog").close();selected.clear();if($("bulkDialog").open)$("bulkDialog").close();
     if($("saleDialog").open)$("saleDialog").close();
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem("silver-stack-goal");
@@ -412,22 +432,23 @@
     const hist=b.portfolioHistory??[];if(!Array.isArray(hist)||hist.length>10000)throw Error("Invalid history list.");
     const snapshots=hist.map(x=>{const d=day(x.day);if(days.has(d))throw Error("Duplicate snapshot date.");days.add(d);const price=num(x.price,.000001,1e12),oz=num(x.oz,0,1e15);return {day:d,price,oz,value:price*oz};});
     const goals={};for(const [k,v] of Object.entries(b.categoryGoals||{})){if(!categories.includes(k))throw Error("Invalid category goal.");goals[k]=num(v,.000001,1e9);}
-    return {version:full?3:2,items:clean,sales:sold,goal:b.goal==null?null:num(b.goal,.000001,99999999),categoryGoals:goals,portfolioHistory:snapshots};
+    if(b.milestones!==undefined&&!validMilestones(b.milestones))throw Error("Invalid milestone targets.");
+    return {...(b.milestones!==undefined?{milestones:normalizeMilestones(b.milestones)}:{}),version:full?3:2,items:clean,sales:sold,goal:b.goal==null?null:num(b.goal,.000001,99999999),categoryGoals:goals,portfolioHistory:snapshots};
   }
-  function localBackup(){return {version:3,items,sales,goal,categoryGoals,portfolioHistory,exportedAt:new Date().toISOString()};}
-  async function currentBackup(){if(!authResolved||busy||historyBusy)throw Error("Wait for synchronization, then retry.");if(!session)return localBackup();const uid=session.user.id;const {data,error}=await supabase.rpc("export_silver_backup");if(error)throw Error(error.message);if(session?.user.id!==uid)throw Error("Account changed.");return data;}
+  function localBackup(){return {version:3,items,sales,goal,categoryGoals,portfolioHistory,milestones,exportedAt:new Date().toISOString()};}
+  async function currentBackup(){if(!authResolved||busy||historyBusy)throw Error("Wait for synchronization, then retry.");if(!session)return localBackup();const uid=session.user.id;const {data,error}=await supabase.rpc("export_silver_backup");if(error)throw Error(error.message);if(session?.user.id!==uid)throw Error("Account changed.");const {data:ms,error:me}=await supabase.from("silver_stack_settings").select("milestones").eq("user_id",uid).maybeSingle();if(me)throw Error(me.message);if(session?.user.id!==uid)throw Error("Account changed.");return {...data,milestones:normalizeMilestones(ms?.milestones)};}
   function exportBackup(b){downloadFile("silver-stack-backup-"+new Date().toISOString().slice(0,10)+".json",JSON.stringify(b,null,2),"application/json");}
   $("importBackup").onclick=()=>{if(busy||!authResolved)return;$("backupFile").click();};
-  $("backupFile").onchange=async()=>{const f=$("backupFile").files[0];$("backupFile").value="";if(!f)return;const uid=session?.user.id||null;try{if(f.size>10000000)throw Error("Backup exceeds 10 MB.");const b=validateBackup(JSON.parse(await f.text()));if((session?.user.id||null)!==uid)throw Error("Account changed.");pendingBackup={b,uid};$("backupPreview").textContent=`${b.items.length} inventory entries · ${fmt(b.items.reduce((s,x)=>s+x.qty*x.oz,0),4)} ozt · ${b.sales.length} sales · ${b.portfolioHistory.length} snapshots. ${b.version===3?"Complete backup":"Legacy backup: merge only"}.`;$("backupMode").value="merge";$("backupMode").options[1].disabled=b.version!==3;$("restoreGoal").checked=false;$("restoreGoal").disabled=b.goal===null;$("backupDialog").showModal();}catch(e){toast(e.message);}};
+  $("backupFile").onchange=async()=>{const f=$("backupFile").files[0];$("backupFile").value="";if(!f)return;const uid=session?.user.id||null;try{if(f.size>10000000)throw Error("Backup exceeds 10 MB.");const b=validateBackup(JSON.parse(await f.text()));if((session?.user.id||null)!==uid)throw Error("Account changed.");pendingBackup={b,uid};$("backupPreview").textContent=`${b.items.length} inventory entries · ${fmt(b.items.reduce((s,x)=>s+x.qty*x.oz,0),4)} ozt · ${b.sales.length} sales · ${b.portfolioHistory.length} snapshots. ${b.version===3?"Complete backup":"Legacy backup: merge only"}.`;$("backupMode").value="merge";$("backupMode").options[1].disabled=b.version!==3;$("restoreGoal").checked=false;$("restoreGoal").disabled=b.goal===null;$("restoreMilestones").checked=false;$("restoreMilestones").disabled=b.milestones===undefined;$("backupDialog").showModal();}catch(e){toast(e.message);}};
   $("cancelBackup").onclick=()=>$("backupDialog").close();$("backupDialog").addEventListener("close",()=>{pendingBackup=null;});
-  $("backupForm").onsubmit=async e=>{e.preventDefault();if(!pendingBackup||busy||historyBusy)return;const {b,uid}=pendingBackup;if((session?.user.id||null)!==uid)return;const replace=$("backupMode").value==="replace", restore=$("restoreGoal").checked;const button=e.target.querySelector('[type="submit"]');
+  $("backupForm").onsubmit=async e=>{e.preventDefault();if(!pendingBackup||busy||historyBusy)return;const {b,uid}=pendingBackup;if((session?.user.id||null)!==uid)return;const replace=$("backupMode").value==="replace", restore=$("restoreGoal").checked, restoreMs=$("restoreMilestones").checked&&b.milestones!==undefined;const button=e.target.querySelector('[type="submit"]');
     try{const before=await currentBackup();if((session?.user.id||null)!==uid||busy||historyBusy)throw Error("Account or synchronization changed; retry.");
       if(replace&&b.version!==3)throw Error("Only complete backups can replace a collection.");
       if(!replace&&(before.sales.length||b.sales.length))throw Error("Merge is disabled when either collection contains sales, to avoid resurrecting sold inventory. Use a complete replacement backup instead.");
       if(replace){exportBackup(before);if(!confirm("A safety backup was requested. Confirm it downloaded successfully before replacing ALL inventory, sales and portfolio history. Continue?"))return;}
       busy=true;button.disabled=true;
-      if(uid){const {error}=await supabase.rpc("restore_silver_backup",{p_backup:b,p_before:before,p_replace:replace,p_goals:restore});if(error)throw Error(error.message);if(session?.user.id===uid){$("backupDialog").close();await loadCloud();toast("Cloud restoration saved");}}
-      else{const ids=new Set(items.map(x=>x.id)),key=x=>JSON.stringify([x.name,x.category,x.qty,x.oz,x.cost,x.date,x.dealer,x.notes,x.purchaseSpot??null]),keys=new Set(items.map(key));const next=replace?b.items:[...items,...b.items.filter(x=>!ids.has(x.id)&&!keys.has(key(x)))];const nextSales=replace?b.sales:sales;const nextHistory=replace?b.portfolioHistory:[...portfolioHistory,...b.portfolioHistory.filter(x=>!portfolioHistory.some(y=>y.day===x.day))].sort((x,y)=>x.day.localeCompare(y.day));const nextGoal=restore?b.goal:goal,nextGoals=restore&&b.version===3?b.categoryGoals:categoryGoals;localStorage.setItem(STORAGE_KEY,JSON.stringify({items:next,sales:nextSales,goal:nextGoal,categoryGoals:nextGoals,portfolioHistory:nextHistory}));items=next;sales=nextSales;goal=nextGoal;categoryGoals=nextGoals;portfolioHistory=nextHistory;$("backupDialog").close();render();toast("Guest restoration saved");}
+      if(uid){const {milestones:ignored,...rpcBackup}=b;const {milestones:previous,...rpcBefore}=before;const {error}=await supabase.rpc("restore_silver_backup",{p_backup:rpcBackup,p_before:rpcBefore,p_replace:replace,p_goals:restore});if(error)throw Error(error.message);if(session?.user.id===uid){$("backupDialog").close();if(restoreMs){const {error:msError}=await supabase.from("silver_stack_settings").upsert({user_id:uid,milestones:b.milestones},{onConflict:"user_id"});if(msError){await loadCloud();toast("Collection restored, but milestones failed: "+msError.message);return;}}await loadCloud();toast("Cloud restoration saved");}}
+      else{const ids=new Set(items.map(x=>x.id)),key=x=>JSON.stringify([x.name,x.category,x.qty,x.oz,x.cost,x.date,x.dealer,x.notes,x.purchaseSpot??null]),keys=new Set(items.map(key));const next=replace?b.items:[...items,...b.items.filter(x=>!ids.has(x.id)&&!keys.has(key(x)))];const nextSales=replace?b.sales:sales;const nextHistory=replace?b.portfolioHistory:[...portfolioHistory,...b.portfolioHistory.filter(x=>!portfolioHistory.some(y=>y.day===x.day))].sort((x,y)=>x.day.localeCompare(y.day));const nextGoal=restore?b.goal:goal,nextGoals=restore&&b.version===3?b.categoryGoals:categoryGoals;localStorage.setItem(STORAGE_KEY,JSON.stringify({items:next,sales:nextSales,goal:nextGoal,categoryGoals:nextGoals,portfolioHistory:nextHistory,milestones:restoreMs?b.milestones:milestones}));if(restoreMs)milestones=b.milestones;items=next;sales=nextSales;goal=nextGoal;categoryGoals=nextGoals;portfolioHistory=nextHistory;$("backupDialog").close();render();toast("Guest restoration saved");}
     }catch(err){toast("Restore not confirmed: "+err.message);}finally{busy=false;button.disabled=false;renderSales();}};
 
   function saleDraft(){
@@ -453,7 +474,7 @@
     if(session){const u=session.user.id,x=items.find(i=>i.id===s.itemId);busy=true;renderSales();const button=$("saleForm").querySelector('button[type="submit"],button:not([type])');if(button)button.disabled=true;
       try{const {error}=await supabase.rpc("record_silver_sale",{p_id:s.id,p_item:s.itemId,p_qty:s.qty,p_proceeds:s.proceeds,p_fees:s.fees,p_date:s.date,p_buyer:s.buyer,p_expected_qty:x.qty,p_expected_cost:x.cost,p_expected_oz:x.oz});if(error)throw Error(error.message);if(session?.user.id===u)toast("Cloud sale recorded");}catch(e){toast("Sale result uncertain or rejected. Check history before retrying: "+e.message);}finally{if(session?.user.id===u){$("saleDialog").close();await loadCloud();}busy=false;if(button)button.disabled=false;renderSales();}return;}
     const next=items.map(x=>x.id===s.itemId?{...x,qty:Number(x.qty)-s.qty,cost:s.basis===null?0:Math.max(0,Math.round((Number(x.cost)-s.basis)*100)/100)}:x).filter(x=>x.qty>0), history=[...sales,s];
-    try{localStorage.setItem(STORAGE_KEY,JSON.stringify({items:next,sales:history,categoryGoals,goal,portfolioHistory}));}catch(e){toast("Sale not saved. Inventory unchanged.");return;}
+    try{localStorage.setItem(STORAGE_KEY,JSON.stringify({items:next,sales:history,categoryGoals,goal,portfolioHistory,milestones}));}catch(e){toast("Sale not saved. Inventory unchanged.");return;}
     items=next;sales=history;$("saleDialog").close();render();toast("Sale recorded");
   };
 
@@ -475,12 +496,28 @@
   function saveGuestSnapshot(){try{saveLocal();return true;}catch(e){return false;}}
   function saveHistory(key,rows){try{localStorage.setItem(key,JSON.stringify(rows));return true;}catch(e){return false;}}
   function addObservation(rows,row){return [...rows.filter(x=>x.day!==row.day),row].sort((a,b)=>a.day.localeCompare(b.day));}
-  function chartHistory(id,rows,key,format){const el=$(id);if(!rows.length){el.textContent="No observations in this period yet.";return;}const vals=rows.map(x=>x[key]),lo=Math.min(...vals),hi=Math.max(...vals),span=hi-lo||1, first=Date.parse(rows[0].day),last=Date.parse(rows.at(-1).day);const pts=rows.map((x,i)=>[last===first?300:45+510*(Date.parse(x.day)-first)/(last-first),145-110*(vals[i]-lo)/span]);el.innerHTML=`<svg class="growth-svg history-chart" viewBox="0 0 600 180" role="img" aria-label="${safe(format(vals[0]))} to ${safe(format(vals.at(-1)))}"><path d="M45 20V145H555" fill="none" stroke="currentColor" opacity=".3"/><polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="#77988a" stroke-width="2"/>${pts.map((p,i)=>`<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="#77988a"><title>${rows[i].day}: ${safe(format(vals[i]))}</title></circle>`).join('')}<text x="45" y="165" font-size="11" fill="currentColor">${rows[0].day}</text><text x="555" y="165" text-anchor="end" font-size="11" fill="currentColor">${rows.at(-1).day}</text></svg>`;}
+  function localDay(d=new Date()){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+  function historyFilter(rows,n){const d=new Date();d.setDate(d.getDate()-Math.max(0,n-1));return rows.filter(x=>!n||x.day>=localDay(d));}
+  function chartHistory(id,rows,key,format){
+    const el=$(id);if(!rows.length){el.textContent="No observations in this period yet.";return;}
+    const vals=rows.map(x=>x[key]);
+    if(rows.length<2|| (key!=='price'&&vals.every(v=>v===0))){el.innerHTML=`<div class="history-summary"><strong>${safe(format(vals.at(-1)))}</strong></div><div class="history-empty">${rows.length<2?'More daily snapshots are needed to show a trend.':'No holdings recorded in this period.'}</div>`;return;}
+    const min=Math.min(...vals),max=Math.max(...vals),pad=(max-min||Math.max(max*.1,1))*.1,lo=Math.max(0,min-pad),hi=max+pad,span=hi-lo||1;
+    const first=Date.parse(rows[0].day),last=Date.parse(rows.at(-1).day),pts=rows.map((x,i)=>[last===first?220:78+324*(Date.parse(x.day)-first)/(last-first),160-130*(vals[i]-lo)/span]);
+    const delta=vals.at(-1)-vals[0],change=rows.length>1?`${delta>0?'+':delta<0?'−':''}${format(Math.abs(delta))}${vals[0]>0?' ('+ (delta>0?'+':'')+fmt(delta/vals[0]*100,2)+'%)':''}`:'Not enough data';
+    const ticks=[...new Set([0,Math.round((rows.length-1)/3),Math.round((rows.length-1)*2/3),rows.length-1])];
+    const label=d=>d.slice(5).replace('-','/');
+    el.innerHTML=`<div class="history-summary"><strong>${safe(format(vals.at(-1)))}</strong><span class="${delta<0?'history-down':delta>0?'history-up':''}">${safe(change)}</span><small>Change over selected observations</small></div><svg class="growth-svg history-chart enhanced-chart" viewBox="0 0 420 190" role="img" aria-label="${safe(format(vals[0]))} to ${safe(format(vals.at(-1)))}">${[0,1,2,3,4].map(i=>{const y=160-i*32.5,v=lo+span*i/4;return `<path d="M78 ${y}H402" stroke="currentColor" opacity=".14"/><text x="72" y="${y+4}" text-anchor="end" font-size="10" fill="currentColor">${safe(key==='oz'?fmt(v,2)+' ozt':money(v))}</text>`}).join('')}<polygon points="${pts[0][0]},160 ${pts.map(p=>p.join(',')).join(' ')} ${pts.at(-1)[0]},160" fill="currentColor" opacity=".07"/><polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="#77988a" stroke-width="2.5"/>${pts.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="#77988a"/>`).join('')}${ticks.map(i=>`<text x="${pts[i][0]}" y="180" text-anchor="middle" font-size="10" fill="currentColor">${label(rows[i].day)}</text>`).join('')}<circle class="history-marker" r="5" fill="currentColor" visibility="hidden"/></svg><label class="history-scrub">Explore recorded dates <input type="range" min="0" max="${rows.length-1}" value="${rows.length-1}" step="1" ${rows.length===1?'disabled':''}></label><div class="history-detail" aria-live="polite"></div>`;
+    const svg=el.querySelector('svg'),slider=el.querySelector('input'),marker=el.querySelector('.history-marker'),detail=el.querySelector('.history-detail');
+    function select(i){const r=rows[i];slider.value=i;marker.setAttribute('cx',pts[i][0]);marker.setAttribute('cy',pts[i][1]);marker.setAttribute('visibility','visible');detail.textContent=`${r.day} · ${format(r[key])}`+(key!=='price'?` · Spot ${money(r.price)}/ozt`:'');}
+    slider.oninput=()=>select(Number(slider.value));svg.onpointerdown=e=>{const point=svg.createSVGPoint();point.x=e.clientX;point.y=e.clientY;const matrix=svg.getScreenCTM();if(!matrix)return;const x=point.matrixTransform(matrix.inverse()).x;select(pts.reduce((best,p,i)=>Math.abs(p[0]-x)<Math.abs(pts[best][0]-x)?i:best,0));};svg.onpointermove=e=>{if(e.pointerType==='mouse'||e.buttons)svg.onpointerdown(e);};select(rows.length-1);
+  }
   function historyStats(id,rows,key,format){const v=rows.map(x=>x[key]);$(id).textContent=v.length?`Latest ${format(v.at(-1))} · Low ${format(Math.min(...v))} · High ${format(Math.max(...v))} · Change ${v.length>1?format(v.at(-1)-v[0])+(v[0]>0?" ("+fmt((v.at(-1)-v[0])/v[0]*100,2)+"%)":""):"Not enough data"}`:"No recorded data";}
-  function renderHistory(){const n=Number($("historyRange").value), cutoff=new Date(Date.now()-(n-1)*86400000).toISOString().slice(0,10), filter=a=>a.filter(x=>!n||x.day>=cutoff);const m=filter(marketHistory),p=filter(portfolioHistory);$("marketStatus").textContent="Source: Gold API live quotes observed on this device. No pre-launch historical feed. Dates use UTC.";$("snapshotStatus").textContent=historyMessage||(session?"Account snapshots synchronize when signed in.":"Guest snapshots are stored on this device.");historyStats("marketStats",m,"price",money);chartHistory("marketChart",m,"price",money);historyStats("portfolioStats",p,"value",money);chartHistory("portfolioChart",p,"value",money);chartHistory("weightChart",p,"oz",v=>fmt(v,4)+" ozt");chartHistory("analyticsValueHistory",portfolioHistory,"value",money);chartHistory("analyticsWeightHistory",portfolioHistory,"oz",v=>fmt(v,4)+" ozt");}
-  async function recordHistory(){if(!freshQuote||!spot||!authResolved||busy||historyBusy||(session&&!cloudReady))return;const day=new Date().toISOString().slice(0,10),row={day,price:spot,oz:totalOz(),value:totalOz()*spot};if(!Number.isFinite(row.value)||row.oz<0)return;const uid=session?.user.id||null;if(!uid){portfolioHistory=addObservation(portfolioHistory,row);historyMessage=saveGuestSnapshot()?"Guest snapshots saved on this device.":"Unable to save guest history.";renderHistory();return;}if(historyOwner!==uid)return;const previous=portfolioHistory.find(x=>x.day===day);if(previous&&previous.oz===row.oz&&previous.price===row.price)return;historyBusy=true;try{const {error}=await supabase.from("silver_stack_snapshots").upsert({user_id:uid,day,price:row.price,oz:row.oz},{onConflict:"user_id,day"});if(session?.user.id!==uid)return;if(error)throw error;portfolioHistory=addObservation(portfolioHistory,row);historyMessage="Account snapshot saved.";}catch(e){if(session?.user.id===uid)historyMessage="Snapshot unavailable; check database setup or connection.";}finally{historyBusy=false;renderHistory();}}
+  function renderHistory(){const n=Number($("historyRange").value), filter=a=>historyFilter(a,n);const m=filter(marketHistory),p=filter(portfolioHistory);$("marketStatus").textContent="Source: Gold API live quotes observed on this device. No pre-launch historical feed. New observations use device-local dates; older dates are retained.";$("snapshotStatus").textContent=historyMessage||(session?"Account snapshots synchronize when signed in.":"Guest snapshots are stored on this device.");historyStats("marketStats",m,"price",money);chartHistory("marketChart",m,"price",money);historyStats("portfolioStats",p,"value",money);chartHistory("portfolioChart",p,"value",money);chartHistory("weightChart",p,"oz",v=>fmt(v,4)+" ozt");chartHistory("analyticsValueHistory",historyFilter(portfolioHistory,Number($("analyticsValueRange").querySelector('[aria-pressed="true"]').dataset.range)),"value",money);chartHistory("analyticsWeightHistory",historyFilter(portfolioHistory,Number($("analyticsWeightRange").querySelector('[aria-pressed="true"]').dataset.range)),"oz",v=>fmt(v,4)+" ozt");}
+  async function recordHistory(){if(!freshQuote||!spot||!authResolved||busy||historyBusy||(session&&!cloudReady))return;const day=localDay(),row={day,price:spot,oz:totalOz(),value:totalOz()*spot};if(!Number.isFinite(row.value)||row.oz<0)return;const uid=session?.user.id||null;if(!uid){portfolioHistory=addObservation(portfolioHistory,row);historyMessage=saveGuestSnapshot()?"Guest snapshots saved on this device.":"Unable to save guest history.";renderHistory();return;}if(historyOwner!==uid)return;const previous=portfolioHistory.find(x=>x.day===day);if(previous&&previous.oz===row.oz&&previous.price===row.price)return;historyBusy=true;try{const {error}=await supabase.from("silver_stack_snapshots").upsert({user_id:uid,day,price:row.price,oz:row.oz},{onConflict:"user_id,day"});if(session?.user.id!==uid)return;if(error)throw error;portfolioHistory=addObservation(portfolioHistory,row);historyMessage="Account snapshot saved.";}catch(e){if(session?.user.id===uid)historyMessage="Snapshot unavailable; check database setup or connection.";}finally{historyBusy=false;renderHistory();}}
   async function loadHistory(uid){historyOwner=null;portfolioHistory=[];historyMessage="Loading account history…";renderHistory();try{let rows=[],offset=0;while(true){const {data,error}=await supabase.from("silver_stack_snapshots").select("day,price,oz").eq("user_id",uid).order("day").range(offset,offset+499);if(session?.user.id!==uid)return;if(error)throw error;rows.push(...data);if(data.length<500)break;offset+=500;}portfolioHistory=rows.map(x=>({day:x.day,price:Number(x.price),oz:Number(x.oz),value:Number(x.price)*Number(x.oz)}));historyOwner=uid;historyMessage="Account history synchronized.";renderHistory();recordHistory();}catch(e){if(session?.user.id===uid){historyMessage="Account history unavailable; check database setup.";renderHistory();}}}
   $("historyRange").onchange=renderHistory;
+  for(const id of ['analyticsValueRange','analyticsWeightRange']){const group=$(id);group.addEventListener('click',e=>{const button=e.target.closest('button[data-range]');if(!button)return;group.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));renderHistory();});}
 
   if("serviceWorker" in navigator && location.protocol.startsWith("http"))navigator.serviceWorker.register("./sw.js", {updateViaCache:"none"}).then(reg=>reg.update()).catch(()=>{});
   if(config.supabaseUrl&&config.supabaseAnonKey&&!localStorage.getItem("silver-stack-cache-isolated-v2")){resetCollection();localStorage.setItem("silver-stack-cache-isolated-v2","1");}
